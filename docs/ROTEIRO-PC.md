@@ -1,6 +1,8 @@
 # Roteiro para o Claude no computador
 
-Publicar a loja da Guto Overgrips no Cloudflare e montar o vault com a memória do projeto.
+Montar o vault com a memória do projeto e terminar a configuração da loja da Guto Overgrips no Cloudflare.
+
+**Situação (27/12/2026):** segundo o usuário, a loja já foi publicada no Cloudflare a partir deste computador, que é Windows. Confira o que já está feito e continue dali. Não crie outro projeto nem outro banco.
 
 - Repositório: https://github.com/josealencar1/guto-overgrips (branch `main`)
 - Este roteiro: https://github.com/josealencar1/guto-overgrips/blob/main/docs/ROTEIRO-PC.md
@@ -26,6 +28,8 @@ pasta-do-usuario/
 ```
 
 O código fica fora do vault para o Obsidian não indexar `node_modules`.
+
+Se o repositório já foi clonado em outro lugar deste computador, use esse clone: rode `git status`, preserve o que não foi enviado, rode `git pull` e anote o caminho em `Arquitetura.md`. Só clone se não existir:
 
 ```
 git clone https://github.com/josealencar1/guto-overgrips codigo
@@ -61,23 +65,26 @@ Diga ao usuário para abrir a pasta `vault` no Obsidian em **Abrir pasta como co
 
 ## 3. Cloudflare
 
-Dentro de `codigo/`:
+Dentro da pasta do código. Pule o que já estiver pronto:
 
 1. `npm install` e `npm test`. Os 15 testes precisam passar. O Node precisa ser 22 ou mais novo.
 2. `npx wrangler whoami`. Sem login, rode `npx wrangler login` e espere o usuário autorizar no navegador. Se houver mais de uma conta, pergunte qual usar.
-3. `npx wrangler deploy`. O banco D1 é criado neste passo. Se o wrangler gravar o ID do banco no `wrangler.jsonc`, faça commit e push só disso.
-4. Peça ao usuário para abrir um terminal em `codigo/` e rodar `npx wrangler secret put CHAVE_INSTALACAO`, com uma senha aleatória de 16 caracteres ou mais, guardada num gerenciador de senhas. Espere ele confirmar.
+3. `npx wrangler deployments list` e `npx wrangler d1 list` mostram o que já existe. Depois do `git pull`, rode `npx wrangler deploy` para atualizar o mesmo projeto. O banco D1 só é criado se ainda não houver um. Se o wrangler gravar o ID do banco no `wrangler.jsonc`, faça commit e push só disso.
+4. `npx wrangler secret list` mostra só os nomes. Se `CHAVE_INSTALACAO` não estiver lá, peça ao usuário para abrir um terminal na pasta do código e rodar `npx wrangler secret put CHAVE_INSTALACAO`, com uma senha aleatória de 16 caracteres ou mais, guardada num gerenciador de senhas. Espere ele confirmar.
 
 ## 4. Conferir no endereço publicado
 
 - `/` abre com os 6 produtos e as fotos.
 - `/painel/` mostra a tela de entrar.
 - `/api/painel/catalogo` e `/api/pessoas/` respondem 401.
+- No PowerShell, use `curl.exe` (e não `curl`) para ver os códigos de resposta.
 - `/.dev.vars`, `/wrangler.jsonc`, `/src/worker.js` e `/docs/ROTEIRO-PC.md` respondem 404.
 
 Não envie pedido de teste pela loja sem avisar: ele aparece no painel.
 
 ## 5. Contas (o usuário faz, você orienta)
+
+Pergunte antes o que ele já fez.
 
 1. Em `/painel/`, tocar em **Tenho um convite ou esqueci a senha** e criar a conta de desenvolvedor com o email dele. O código do convite é a `CHAVE_INSTALACAO`.
 2. Em **Conta**, ligar a verificação em duas etapas.
