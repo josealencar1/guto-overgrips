@@ -31,5 +31,6 @@ Depois disso, todo commit no `main` atualiza o site sozinho. O que é publicado 
 | `src/` | O servidor: contas, catálogo, fotos e pedidos |
 | `dados/produtos.json` | Catálogo inicial, usado só na primeira vez |
 | `img/site/` | Fotos do catálogo inicial |
+| `docs/ROTEIRO-PC.md` | Roteiro para publicar pelo computador e montar a memória do projeto |
 
 Ícones: Phosphor Icons (MIT). QR code: qrcode-generator (MIT). Fontes: Saira e Figtree (OFL, licenças em `fonts/`).

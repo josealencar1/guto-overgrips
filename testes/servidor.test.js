@@ -1,6 +1,6 @@
 // Testa o servidor de verdade (Worker + banco local). Rode com: npm test
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,14 +26,19 @@ const publicar = (cookie, dado) => pedir('/api/painel/publicar', { cookie, dado 
 
 before(async () => {
   pasta = mkdtempSync(join(tmpdir(), 'guto-'));
-  proc = spawn('npx', ['wrangler', 'dev', '--port', PORTA, '--persist-to', pasta, '--var', `CHAVE_INSTALACAO:${INSTALACAO}`], { detached: true, stdio: 'ignore' });
+  proc = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', String(PORTA), '--persist-to', pasta, '--var', `CHAVE_INSTALACAO:${INSTALACAO}`], { detached: process.platform !== 'win32', stdio: 'ignore' });
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(BASE + '/api/catalogo')).ok) return; } catch { /* subindo */ }
     await new Promise(r => setTimeout(r, 500));
   }
   throw new Error('servidor não subiu');
 });
-after(() => { process.kill(-proc.pid); rmSync(pasta, { recursive: true, force: true }); });
+after(() => {
+  // No Windows não existe grupo de processos: taskkill encerra o servidor e os filhos dele
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F']);
+  else process.kill(-proc.pid);
+  rmSync(pasta, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
 
 let dev, dono;
 
