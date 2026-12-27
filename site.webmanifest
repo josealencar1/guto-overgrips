@@ -1,0 +1,14 @@
+{
+  "name": "Guto Overgrips",
+  "short_name": "Guto Overgrips",
+  "description": "Overgrips e acessórios para Beach Tennis",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#006c9f",
+  "icons": [
+    { "src": "img/site/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "img/site/icone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
