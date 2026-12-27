@@ -105,6 +105,7 @@ fieldset{border:0;margin:0;padding:0}
 .chamada-p{font-weight:700;color:var(--mar);margin-top:4px}
 .texto{margin:8px 0 18px;color:var(--tinta-2)}
 .pacotes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:18px}
+.pacotes.dois{grid-template-columns:repeat(2,minmax(0,1fr))}
 .pacotes label,.opcoes label,.cores label{position:relative;cursor:pointer}
 .pacotes input,.opcoes input,.cores input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .pacotes span{display:block;height:100%;padding:10px 12px;border-radius:10px;box-shadow:inset 0 0 0 1px #a9bac2;line-height:1.35}
@@ -133,6 +134,7 @@ fieldset{border:0;margin:0;padding:0}
 .breve h3{font-size:clamp(26px,2.9vw,38px)}
 .breve p{font-size:17px}
 .breve .bt{margin-top:auto}
+.grade-3.fecha-linha .breve{grid-column:1/-1}
 .premium{background:var(--fundo);color:#fff}
 .premium .titulo p{color:#c4dbe6}
 .premium .produto{box-shadow:none}

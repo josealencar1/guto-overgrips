@@ -1,7 +1,11 @@
 (() => {
   'use strict';
 
-  const { whatsapp, cidades, pagamentos, sugestao, produtos } = window.LOJA;
+  const { esc, cent, real, fotoUrl, normalizar } = window.Catalogo;
+  // Dentro do painel a página recebe o catálogo em edição, sem mexer no pedido salvo do aparelho
+  const PREVIA = parent !== window && new URLSearchParams(location.search).has('previa');
+
+  let whatsapp = '5594988129311', cidades = [], pagamentos = [], sugestao = '', produtos = [];
   const OUTRA = 'Outra cidade';
   const SEM_COR = 'Tanto faz';
   const MAX = 99;
@@ -10,13 +14,9 @@
   const $$ = (s, raiz = document) => [...raiz.querySelectorAll(s)];
   const icone = nome => `<svg class="i" aria-hidden="true"><use href="#i-${nome}"/></svg>`;
 
-  // Dinheiro sempre em centavos, para a soma não errar no arredondamento
-  const cent = v => Math.round(v * 100);
-  const real = c => 'R$\u00a0' + (c / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const linkZap = texto => `https://wa.me/${whatsapp}` + (texto ? `?text=${encodeURIComponent(texto.replace(/\u00a0/g, ' '))}` : '');
 
   const pacotes = new Map();
-  produtos.forEach(p => p.pacotes.forEach(k => pacotes.set(k.id, { ...k, cent: cent(k.preco), produto: p })));
   const nomeItem = (k, cor) => {
     const detalhe = [k.rotulo, cor && `cor: ${cor.toLowerCase()}`].filter(Boolean).join(', ');
     return k.produto.nome + (detalhe ? ` (${detalhe})` : '');
@@ -24,9 +24,11 @@
 
   /* ---------- Memória do aparelho ---------- */
   const ler = (chave, padrao) => {
+    if (PREVIA) return padrao;
     try { return JSON.parse(localStorage.getItem('guto.' + chave)) ?? padrao; } catch { return padrao; }
   };
   const gravar = (chave, valor) => {
+    if (PREVIA) return;
     try {
       if (valor == null) localStorage.removeItem('guto.' + chave);
       else localStorage.setItem('guto.' + chave, JSON.stringify(valor));
@@ -40,7 +42,7 @@
       return { id: l.id, cor: cores.includes(l.cor) ? l.cor : '', q: Math.min(l.q, MAX) };
     });
 
-  let itens = limpar(ler('pedido', []));
+  let itens = [];
 
   /* ---------- Pedido ---------- */
   const achar = (id, cor = '') => itens.find(l => l.id === id && l.cor === cor);
@@ -92,24 +94,24 @@
     escolha[p.id] = { pacote: ini.id, cor: '' };
     const base = p.pacotes[0];
     const opcoes = p.pacotes.length < 2 ? '' : `
-      <fieldset class="pacotes"><legend class="so-leitor">Tamanho do pacote</legend>
-        ${p.pacotes.map(k => {
+      <fieldset class="pacotes${p.pacotes.length === 2 ? ' dois' : ''}"><legend class="so-leitor">Tamanho do pacote</legend>
+        ${p.pacotes.map((k, i) => {
           const eco = cent(base.preco) * k.unidades / base.unidades - cent(k.preco);
           return `<label><input type="radio" name="pct-${p.id}" value="${k.id}" ${k === ini ? 'checked' : ''} ${k.esgotado ? 'disabled' : ''}>
-            <span><b>${k.rotulo}</b>${real(cent(k.preco))}<small>${k.esgotado ? 'Esgotado' : eco > 0 ? `Economize ${real(eco)}` : 'Para testar'}</small></span></label>`;
+            <span><b>${esc(k.rotulo || `${k.unidades} un.`)}</b>${real(cent(k.preco))}<small>${k.esgotado ? 'Esgotado' : eco > 0 ? `Economize ${real(eco)}` : i ? '' : 'Para testar'}</small></span></label>`;
         }).join('')}
       </fieldset>`;
     const cores = !p.cores ? '' : `
       <fieldset class="cores"><legend>Cor preferida</legend>
-        ${[SEM_COR, ...p.cores].map((c, i) => `<label><input type="radio" name="cor-${p.id}" value="${i ? c : ''}" ${i ? '' : 'checked'}><span>${c}</span></label>`).join('')}
+        ${[SEM_COR, ...p.cores].map((c, i) => `<label><input type="radio" name="cor-${p.id}" value="${i ? esc(c) : ''}" ${i ? '' : 'checked'}><span>${esc(c)}</span></label>`).join('')}
       </fieldset>`;
     return `<article class="produto" data-produto="${p.id}" ${p.ancora ? `id="${p.ancora}"` : ''}>
-      <button class="foto" type="button" data-zoom aria-label="Ampliar foto de ${p.nome}">
+      <button class="foto" type="button" data-zoom aria-label="Ampliar foto de ${esc(p.nome)}">
         <img width="960" height="960" alt="" loading="lazy" sizes="(max-width:800px) 100vw, 600px"><span class="brinde" hidden></span><span class="lupa">${icone('magnifying-glass-plus')}</span>
       </button>
       <div class="info">
-        <h3>${p.nome}</h3><p class="chamada-p">${p.chamada}</p>
-        <p class="texto">${p.texto}</p>
+        <h3>${esc(p.nome)}</h3>${p.chamada ? `<p class="chamada-p">${esc(p.chamada)}</p>` : ''}
+        <p class="texto">${esc(p.texto)}</p>
         ${opcoes}${cores}
         <div class="compra">
           <p class="preco"><b></b><small></small></p>
@@ -127,17 +129,17 @@
     const img = $('.foto img', el);
     if (img.dataset.foto !== k.foto) {
       img.dataset.foto = k.foto;
-      img.srcset = `img/site/${k.foto}-480.webp 480w, img/site/${k.foto}-960.webp 960w`;
-      img.src = `img/site/${k.foto}-960.webp`;
+      img.srcset = k.foto.startsWith('blob:') ? '' : `${fotoUrl(k.foto, 480)} 480w, ${fotoUrl(k.foto, 960)} 960w`;
+      img.src = fotoUrl(k.foto, 960);
       img.alt = nomeItem(k);
     }
     const brinde = $('.brinde', el);
     brinde.hidden = !k.brinde;
-    brinde.innerHTML = k.brinde ? `${icone('gift')} + ${k.brinde}` : '';
+    brinde.innerHTML = k.brinde ? `${icone('gift')} + ${esc(k.brinde)}` : '';
     $('.preco b', el).textContent = real(k.cent);
     $('.preco small', el).textContent = k.unidades > 1 ? `${real(Math.round(k.cent / k.unidades))} por unidade` : '';
     const direto = $('.direto', el);
-    direto.href = linkZap(`Olá, gostaria de comprar ${k.frase} (${real(k.cent)})${cor ? `, cor: ${cor.toLowerCase()}` : ''}`);
+    direto.href = linkZap(`Olá, gostaria de comprar ${k.frase || nomeItem(k)} (${real(k.cent)})${cor ? `, cor: ${cor.toLowerCase()}` : ''}`);
     direto.hidden = !!k.esgotado;
 
     const l = achar(pacote, cor);
@@ -147,9 +149,9 @@
   }
 
   function contador(l, lugar) {
-    const nome = nomeItem(pacotes.get(l.id), l.cor);
-    const d = `data-id="${l.id}" data-cor="${l.cor}"`;
-    const f = `${lugar}-${l.id}-${l.cor}`;
+    const nome = esc(nomeItem(pacotes.get(l.id), l.cor));
+    const d = `data-id="${l.id}" data-cor="${esc(l.cor)}"`;
+    const f = esc(`${lugar}-${l.id}-${l.cor}`);
     return `<div class="contador" role="group" aria-label="Quantidade de ${nome}">
       <button type="button" ${d} data-n="-1" data-f="${f}-menos" aria-label="${l.q > 1 ? 'Diminuir' : 'Remover'}">${icone(l.q > 1 ? 'minus' : 'trash')}</button>
       <output>${l.q}</output>
@@ -192,8 +194,8 @@
 
     trocar($('#itens'), itens.map(l => {
       const k = pacotes.get(l.id);
-      return `<li><img src="img/site/${k.foto}-480.webp" width="72" height="72" alt="">
-        <div><b>${k.produto.nome}</b><small>${[k.rotulo, l.cor && `Cor: ${l.cor.toLowerCase()}`, k.brinde && '+ brinde'].filter(Boolean).join(' · ')}</small>${contador(l, 'p')}</div>
+      return `<li><img src="${fotoUrl(k.foto, 480)}" width="72" height="72" alt="">
+        <div><b>${esc(k.produto.nome)}</b><small>${esc([k.rotulo, l.cor && `Cor: ${l.cor.toLowerCase()}`, k.brinde && '+ brinde'].filter(Boolean).join(' · '))}</small>${contador(l, 'p')}</div>
         <span>${real(k.cent * l.q)}</span></li>`;
     }).join(''));
 
@@ -202,9 +204,9 @@
     const ks = sug && pacotes.get(sug.pacotes[0].id);
     const temSug = sug && itens.some(l => pacotes.get(l.id).produto === sug);
     trocar($('#dicas'),
-      (troca ? `<div class="dica troca">${icone('piggy-bank')}<p>Leve ${troca.n > 1 ? `${troca.n} pacotes` : 'o pacote'} de ${troca.para.rotulo} no lugar e <b>economize ${real(troca.economia)}</b>.</p>
+      (troca ? `<div class="dica troca">${icone('piggy-bank')}<p>Leve ${troca.n > 1 ? `${troca.n} pacotes` : 'o pacote'} de ${esc(troca.para.rotulo || `${troca.para.unidades} un.`)} no lugar e <b>economize ${real(troca.economia)}</b>.</p>
         <button type="button" data-troca data-f="troca">Trocar</button></div>` : '') +
-      (ks && !temSug && !ks.esgotado ? `<div class="dica"><img src="img/site/${ks.foto}-480.webp" width="48" height="48" alt=""><p>Levar também um ${sug.nome.toLowerCase()}? <b>${real(ks.cent)}</b></p>
+      (ks && !temSug && !ks.esgotado ? `<div class="dica"><img src="${fotoUrl(ks.foto, 480)}" width="48" height="48" alt=""><p>Levar também um ${esc(sug.nome.toLowerCase())}? <b>${real(ks.cent)}</b></p>
         <button type="button" data-id="${ks.id}" data-cor="" data-n="1" data-f="sugestao">Adicionar</button></div>` : ''));
   }
 
@@ -228,10 +230,7 @@
   /* ---------- Formulário ---------- */
   const form = $('#tela-pedido');
   const radios = (nome, lista) => lista.map((v, i) =>
-    `<label><input type="radio" name="${nome}" id="${nome}-${i}" value="${v}"><span>${v}</span></label>`).join('');
-  $('#cidades').innerHTML = radios('cidade', [...cidades, OUTRA]);
-  $('#pagamentos').innerHTML = radios('pagamento', pagamentos);
-
+    `<label><input type="radio" name="${nome}" id="${nome}-${i}" value="${esc(v)}"><span>${esc(v)}</span></label>`).join('');
   const CAMPOS = ['nome', 'outra', 'endereco'];
   const marcar = (nome, valor) => $$(`[name="${nome}"]`, form).forEach(r => { r.checked = r.value === valor; });
   const valor = nome => (new FormData(form).get(nome) || '').toString().trim();
@@ -240,10 +239,6 @@
   const salvos = ler('dados', null);
   $('#lembrar').checked = ler('lembrar', true) !== false;
   CAMPOS.forEach(c => { if (typeof salvos?.[c] === 'string') form.elements[c].value = salvos[c]; });
-  marcar('cidade', salvos?.cidade);
-  marcar('pagamento', pagamentos.includes(salvos?.pagamento) ? salvos.pagamento : pagamentos[0]);
-  mostrarOutra();
-
   function salvarDados() {
     const lembrar = $('#lembrar').checked;
     gravar('lembrar', lembrar);
@@ -261,14 +256,29 @@
     salvarDados();
   });
 
-  function montarMensagem() {
+  // Código curto, sem letras que se confundem, para achar o pedido no painel
+  const novoCodigo = () => [...crypto.getRandomValues(new Uint8Array(5))].map(b => 'ACDEFGHJKLMNPQRTUVWXY34679'[b % 26]).join('');
+
+  // Registra na loja sem atrasar a abertura do WhatsApp. Se falhar, a mensagem basta.
+  function registrar(codigo) {
+    if (!embutido || PREVIA) return;
+    fetch('/api/pedidos', {
+      method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        codigo, itens, nome: valor('nome'), cidade: valor('cidade') === OUTRA ? valor('outra') : valor('cidade'),
+        endereco: valor('endereco'), pagamento: valor('pagamento'), obs: valor('obs')
+      })
+    }).catch(() => {});
+  }
+
+  function montarMensagem(codigo) {
     const cidade = valor('cidade') === OUTRA ? valor('outra') : valor('cidade');
     const linhas = itens.map(l => {
       const k = pacotes.get(l.id);
       return `• ${l.q}x ${nomeItem(k, l.cor)}${k.brinde ? ' + brinde' : ''}: ${real(k.cent * l.q)}`;
     });
     return [
-      'Olá! Montei este pedido no site:', '',
+      embutido ? `Olá! Montei este pedido no site (nº ${codigo}):` : 'Olá! Montei este pedido no site:', '',
       ...linhas, '',
       `*Total dos produtos: ${real(total(itens))}*`, '',
       `Nome: ${valor('nome')}`,
@@ -297,9 +307,11 @@
       return;
     }
     salvarDados();
-    const texto = montarMensagem();
+    const codigo = novoCodigo();
+    const texto = montarMensagem(codigo);
     gravar('ultimo', itens);
     window.open(linkZap(texto), '_blank', 'noopener');
+    registrar(codigo);
     $('#mensagem').textContent = texto;
     $('#reabrir').href = linkZap(texto);
     $('#copiar span').textContent = 'Copiar pedido';
@@ -329,10 +341,33 @@
   $('#voltar').addEventListener('click', () => { enviado = false; atualizar(); });
 
   /* ---------- Montagem e cliques ---------- */
-  $$('[data-secao]').forEach(s => {
-    s.insertAdjacentHTML('afterbegin', produtos.filter(p => p.secao === s.dataset.secao).map(cartao).join(''));
-  });
-  $$('[data-wa]').forEach(a => { a.href = linkZap(a.dataset.wa); });
+  function aplicar(catalogo) {
+    ({ whatsapp, cidades, pagamentos, sugestao, produtos } = normalizar(catalogo, PREVIA));
+    produtos = produtos.filter(p => !p.oculto);
+    pacotes.clear();
+    produtos.forEach(p => p.pacotes.forEach(k => pacotes.set(k.id, { ...k, cent: cent(k.preco), produto: p })));
+
+    $$('.produto').forEach(el => el.remove());
+    $$('[data-secao]').forEach(s => {
+      const daqui = produtos.filter(p => p.secao === s.dataset.secao);
+      s.insertAdjacentHTML('afterbegin', daqui.map(cartao).join(''));
+      s.classList.toggle('fecha-linha', daqui.length % 3 === 0);
+    });
+    $$('[data-wa]').forEach(a => { a.href = linkZap(a.dataset.wa); });
+    // Some do menu o atalho de um produto que saiu do catálogo
+    $$('.menu a, .atalhos a, .rodape nav a').forEach(a => { a.hidden = !$(a.getAttribute('href')); });
+
+    const cidade = valor('cidade') || salvos?.cidade, pagamento = valor('pagamento') || salvos?.pagamento;
+    $('#cidades').innerHTML = radios('cidade', [...cidades, OUTRA]);
+    $('#pagamentos').innerHTML = radios('pagamento', pagamentos);
+    marcar('cidade', cidade);
+    marcar('pagamento', pagamentos.includes(pagamento) ? pagamento : pagamentos[0]);
+    mostrarOutra();
+
+    itens = limpar(ler('pedido', []));
+    atualizar();
+    marcarMenu();
+  }
   $('#ano').textContent = new Date().getFullYear();
 
   document.addEventListener('change', e => {
@@ -365,7 +400,7 @@
     }
     else if ((b = alvo('[data-zoom]'))) {
       const img = $('img', b);
-      $('#zoom-img').src = `img/site/${img.dataset.foto}-960.webp`;
+      $('#zoom-img').src = fotoUrl(img.dataset.foto, 960);
       $('#zoom-img').alt = img.alt;
       zoom.showModal();
     }
@@ -386,13 +421,14 @@
 
   /* ---------- Menu mostra onde você está ---------- */
   const links = $$('.menu a');
-  const alvos = links.map(a => $(a.getAttribute('href')));
   let quadro;
   function marcarMenu() {
     quadro = 0;
     const linha = innerHeight * 0.4;
     let atual = -1;
+    const alvos = links.map(a => $(a.getAttribute('href')));
     alvos.forEach((el, i) => {
+      if (!el) return;
       const r = el.getBoundingClientRect();
       // Wilson e Head ficam lado a lado no computador: vale o primeiro
       if (r.top <= linha && r.bottom > 0 && (atual < 0 || r.top > alvos[atual].getBoundingClientRect().top + 1)) atual = i;
@@ -403,11 +439,31 @@
 
   // Pedido aberto em duas abas continua igual nas duas
   addEventListener('storage', e => {
-    if (e.key === 'guto.pedido') { itens = limpar(ler('pedido', [])); atualizar(); }
+    if (!PREVIA && e.key === 'guto.pedido') { itens = limpar(ler('pedido', [])); atualizar(); }
   });
 
-  atualizar();
-  marcarMenu();
-  // Os cartões entram depois do HTML: refaz o salto de links como #head
-  if (location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  /* ---------- Início ---------- */
+  if (PREVIA) {
+    addEventListener('message', e => {
+      if (e.origin !== location.origin || e.source !== parent || e.data?.tipo !== 'previa') return;
+      aplicar(e.data.catalogo);
+      const el = $(`[data-produto="${CSS.escape(String(e.data.produto))}"]`);
+      const r = el?.getBoundingClientRect();
+      // Acompanha o produto em edição sempre que ele sair da tela
+      if (r && (e.data.rolar || r.top > innerHeight * .6 || r.bottom < innerHeight * .4)) el.scrollIntoView({ block: r.height > innerHeight * .8 ? 'start' : 'center', behavior: 'instant' });
+    });
+    parent.postMessage({ tipo: 'previa-pronta' }, location.origin);
+    return;
+  }
+
+  // O servidor já manda o catálogo dentro da página. Sem ele (GitHub Pages), lê o arquivo.
+  const embutido = $('#dados');
+  (embutido ? Promise.resolve(JSON.parse(embutido.textContent))
+    : fetch('dados/produtos.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : Promise.reject(new Error(r.status))))
+    .then(c => {
+      aplicar(c);
+      // Os cartões entram depois do HTML: refaz o salto de links como #head
+      if (location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    })
+    .catch(() => { $('#falha').hidden = false; });
 })();
