@@ -9,7 +9,9 @@ Loja de overgrips e acessórios para Beach Tennis, com painel para o dono. O cli
 3. Abra `https://SEU-ENDERECO/painel/`, toque em **Tenho um convite ou esqueci a senha** e crie sua conta de desenvolvedor usando essa chave como código do convite.
 4. Em **Pessoas**, libere o email do dono e mande para ele o link do convite.
 
-Depois disso, todo commit no `main` atualiza o site sozinho. O que é publicado pelo painel fica no banco e não é apagado pelos commits.
+Com o repositório ligado em **Settings**, **Builds**, todo commit no `main` atualiza o site sozinho. Sem isso, publique com `npx wrangler deploy`. O que é publicado pelo painel fica no banco e não é apagado por nenhum dos dois.
+
+O endereço antigo, no GitHub Pages, só leva para a loja nova (`js/endereco.js`).
 
 ## Acesso ao painel
 
@@ -17,7 +19,7 @@ Depois disso, todo commit no `main` atualiza o site sozinho. O que é publicado 
 - O login não cai sozinho. Termina quando a pessoa sai, troca a senha em outro aparelho ou é removida.
 - Dono esqueceu a senha: em **Pessoas**, gere um **Link para nova senha**.
 - Desenvolvedor esqueceu a senha: crie a conta de novo com o mesmo email e a `CHAVE_INSTALACAO`.
-- Ligue a **verificação em duas etapas** em **Conta**.
+- Ligue a **verificação em duas etapas** em **Sua conta**.
 
 ## Mexer no código
 
@@ -27,10 +29,11 @@ Depois disso, todo commit no `main` atualiza o site sozinho. O que é publicado 
 | Pasta | O que tem |
 | --- | --- |
 | `index.html`, `css/`, `js/` | A loja |
-| `painel/` | O painel e o editor de foto |
+| `js/site.js` | Tudo o que o painel pode editar no site: textos, cores, letras, ordem. Loja, painel e servidor leem dali |
+| `painel/` | O painel, a edição do site e o editor de foto |
 | `src/` | O servidor: contas, catálogo, fotos e pedidos |
 | `dados/produtos.json` | Catálogo inicial, usado só na primeira vez |
 | `img/site/` | Fotos do catálogo inicial |
 | `docs/ROTEIRO-PC.md` | Roteiro para publicar pelo computador e montar a memória do projeto |
 
-Ícones: Phosphor Icons (MIT). QR code: qrcode-generator (MIT). Fontes: Saira e Figtree (OFL, licenças em `fonts/`).
+Ícones: Phosphor Icons (MIT). QR code: qrcode-generator (MIT). Fontes: todas OFL, com as licenças em `fonts/`.

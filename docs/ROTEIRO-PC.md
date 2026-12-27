@@ -6,7 +6,8 @@ Montar o vault com a memória do projeto e terminar a configuração da loja da 
 
 - Repositório: https://github.com/josealencar1/guto-overgrips (branch `main`)
 - Este roteiro: https://github.com/josealencar1/guto-overgrips/blob/main/docs/ROTEIRO-PC.md
-- Site atual, no GitHub Pages: https://josealencar1.github.io/guto-overgrips/
+- Loja: https://guto-overgrips.josecruzjvnq.workers.dev/
+- Endereço antigo, no GitHub Pages, que leva para a loja: https://josealencar1.github.io/guto-overgrips/
 
 ## Regras
 
@@ -92,6 +93,8 @@ Pergunte antes o que ele já fez.
 4. Fazer um teste real: publicar um produto escondido, com foto, conferir a prévia e depois excluir.
 
 ## 6. Levar o endereço antigo para o novo
+
+**Feito em 27/12/2026**, em `js/endereco.js`.
 
 Só depois que o passo 4 passar e o usuário confirmar que o painel funciona:
 

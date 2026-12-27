@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 const PORTA = 8799, BASE = `http://localhost:${PORTA}`, INSTALACAO = 'chave-de-teste-0123456789';
 const DEV = 'dev@exemplo.com', DONO = 'dono@exemplo.com';
@@ -33,11 +35,12 @@ before(async () => {
   }
   throw new Error('servidor não subiu');
 });
-after(() => {
+after(async () => {
   // No Windows não existe grupo de processos: taskkill encerra o servidor e os filhos dele
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F']);
   else process.kill(-proc.pid);
-  rmSync(pasta, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // O Windows demora um instante para soltar os arquivos; só a versão assíncrona espera e tenta de novo
+  await rm(pasta, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 let dev, dono;
@@ -49,8 +52,22 @@ test('a loja abre com os produtos dentro da página', async () => {
   assert.ok(!p.texto.includes('josealencar1.github.io'));
 });
 
+test('só o endereço antigo leva para a loja nova, na mesma parte da página', () => {
+  const codigo = readFileSync('js/endereco.js', 'utf8');
+  const abrir = endereco => {
+    const u = new URL(endereco); let foi = null;
+    runInNewContext(codigo, { document: { documentElement: {} }, location: { hostname: u.hostname, pathname: u.pathname, search: u.search, hash: u.hash, replace: d => { foi = d; } } });
+    return foi;
+  };
+  const antigo = 'https://josealencar1.github.io/guto-overgrips', novo = 'https://guto-overgrips.josecruzjvnq.workers.dev';
+  assert.equal(abrir(antigo + '/'), novo + '/');
+  assert.equal(abrir(antigo + '/index.html?a=1#produtos'), novo + '/?a=1#produtos');
+  assert.equal(abrir(antigo + '/painel/#conta'), novo + '/painel/#conta');
+  for (const e of [novo + '/', novo + '/painel/#conta', BASE + '/', 'https://josealencar1.github.io.exemplo.com/']) assert.equal(abrir(e), null, e);
+});
+
 test('arquivos internos não vão para o ar', async () => {
-  for (const c of ['/src/worker.js', '/wrangler.jsonc', '/README.md', '/.dev.vars', '/.git/config', '/package.json', '/testes/servidor.test.js', '/_headers', '/img/banner-guto.jpg']) assert.equal((await pedir(c)).s, 404, c);
+  for (const c of ['/src/worker.js', '/wrangler.jsonc', '/README.md', '/.dev.vars', '/.git/config', '/package.json', '/testes/servidor.test.js', '/_headers', '/CLAUDE.md', '/vault/In%C3%ADcio.md', '/img/banner-guto.jpg']) assert.equal((await pedir(c)).s, 404, c);
 });
 
 test('sem conta nada do painel responde', async () => {
@@ -140,6 +157,114 @@ test('duas publicações juntas não se perdem', async () => {
   assert.deepEqual(r.map(x => x.s), [200, 200, 200]);
   const c = (await pedir('/api/catalogo')).j.produtos.map(p => p.nome);
   assert.ok(nomes.every(n => c.includes(n)));
+});
+
+/* ---------- Site personalizável ---------- */
+const site = async () => (await pedir('/api/catalogo')).j.site;
+const mudarSite = (cookie, s) => publicar(cookie, { tipo: 'site', site: s });
+
+test('só quem tem conta muda o site ou manda foto', async () => {
+  assert.equal((await mudarSite(null, { rodape: { texto: 'x' } })).s, 401);
+  const form = new FormData();
+  form.append('logo', new File([readFileSync('img/site/logo.webp')], 'l'));
+  assert.equal((await pedir('/api/painel/foto', { form })).s, 401);
+});
+
+test('texto, cor e ordem mudam a página e só o que foi enviado', async () => {
+  const antes = await site();
+  const r = await mudarSite(dono, {
+    abertura: { ...antes.abertura, titulo: 'Título <b>novo</b>', grifo: 'novo' },
+    aparencia: { ...antes.aparencia, destaque: '#123456', animacao: 'suave' },
+    ordem: [{ id: 'perguntas', ver: true }, { id: 'sobre', ver: false }]
+  });
+  assert.equal(r.s, 200, r.texto);
+  const p = (await pedir('/')).texto, css = /\/tema\.css\?v=[a-f0-9]+/.exec(p)[0], tema = await pedir(css);
+  assert.ok(p.includes('&#60;b&#62;'));
+  assert.ok(!p.includes('<b>novo</b>'));
+  assert.match(p, /<html lang="pt-BR" data-anima="suave">/);
+  assert.ok(!p.includes('id="sobre"'));
+  assert.ok(p.indexOf('id="perguntas"') < p.indexOf('id="overgrips"'));
+  assert.match(tema.texto, /--rosa:#123456/);
+  assert.match(tema.r.headers.get('content-type'), /^text\/css/);
+  assert.match(tema.r.headers.get('cache-control'), /immutable/);
+  assert.deepEqual((await site()).rodape, antes.rodape);
+});
+
+test('valor malicioso no site vira o padrão', async () => {
+  const r = await mudarSite(dono, {
+    aparencia: { destaque: 'red;}body{display:none', titulos: 'constructor', tamanho: 9999 },
+    topo: { menu: [{ nome: 'A', destino: 'javascript:alert(1)' }, { nome: 'B', destino: 'https://exemplo.com/x' }], botao: '</script><script>alert(1)</script>' },
+    marca: { simbolo: '../../etc/passwd', escrita: 'https://golpe.com/a.png' },
+    sobre: { foto: { foto: '"><svg onload=alert(1)>', x: 'NaN', y: 500 }, texto: '**<img src=x onerror=alert(1)>**' },
+    abertura: { titulo: 'Fim', foto: { foto: 'areia', x: 1e9, y: '9}*{color:red', alt: '" onerror="alert(1)' } },
+    __proto__: { admin: true }
+  });
+  assert.equal(r.s, 200, r.texto);
+  const s = r.j.site, p = (await pedir('/')).texto, tema = (await pedir('/tema.css')).texto;
+  assert.equal(s.aparencia.destaque, '#c9125f');
+  assert.equal(s.aparencia.titulos, 'saira');
+  assert.equal(s.aparencia.tamanho, 130);
+  assert.equal(s.topo.menu[0].destino, '#overgrips');
+  assert.equal(s.marca.simbolo, 'logo-raquete');
+  assert.equal(s.sobre.foto.foto, 'quadra');
+  assert.deepEqual([s.abertura.foto.x, s.abertura.foto.y], [100, 50]);
+  for (const ruim of ['javascript:alert', '<script>alert', '<img src=x', '" onerror="', '<svg onload']) assert.ok(!p.includes(ruim), ruim);
+  assert.ok(!/display:none|color:red/.test(tema));
+  assert.equal((await mudarSite(dono, { constructor: {}, inventado: {} })).s, 400);
+  assert.equal((await mudarSite(dono, { contato: { whatsapp: '123' } })).s, 400);
+});
+
+test('categoria nova recebe produto e não some com produto dentro', async () => {
+  const cats = (await site()).categorias;
+  assert.equal((await mudarSite(dono, { categorias: [...cats, { id: 'c-1', nome: 'Raqueteiras' }] })).s, 200);
+  assert.ok(!(await pedir('/')).texto.includes('id="c-1"'));
+  assert.equal((await publicar(dono, { tipo: 'produto', produto: { secao: 'c-1', nome: 'Mochila', selo: 'Novo', pacotes: [{ unidades: 1, preco: 80, antes: 100, foto: 'chaveiro' }] } })).s, 200);
+  const p = (await pedir('/')).texto;
+  assert.match(p, /id="c-1"[\s\S]*Mochila/);
+  assert.match(p, /-20%/);
+  assert.equal((await mudarSite(dono, { categorias: cats })).s, 409);
+  assert.equal((await mudarSite(dono, { categorias: [] })).s, 400);
+  assert.equal((await publicar(dono, { tipo: 'esgotar', id: 'mochila', esgotado: true })).j.produtos.find(x => x.id === 'mochila').pacotes[0].esgotado, true);
+});
+
+test('foto e logo do site: guarda, entrega e recusa o que não é imagem', async () => {
+  const mandar = partes => { const f = new FormData(); for (const [k, v] of Object.entries(partes)) f.append(k, new File([v], k)); return pedir('/api/painel/foto', { cookie: dono, form: f }); };
+  const f = await mandar({ 'foto-800': readFileSync('img/site/areia-800.webp'), 'foto-1600': readFileSync('img/site/areia-1600.webp') });
+  assert.match(f.j.foto, /^s-[a-f0-9]{16}$/);
+  for (const l of [800, 1600]) assert.equal((await pedir(`/fotos/${f.j.foto}-${l}.webp`)).r.headers.get('content-type'), 'image/webp');
+  const l = await mandar({ logo: readFileSync('img/site/favicon.png') });
+  assert.match(l.j.foto, /^l-[a-f0-9]{16}\.png$/);
+  assert.equal((await pedir(`/fotos/${l.j.foto}`)).r.headers.get('content-type'), 'image/png');
+  assert.equal((await mandar({ logo: '<svg onload=alert(1)>' })).s, 415);
+  assert.equal((await mandar({ 'foto-800': 'x', 'foto-1600': 'y' })).s, 415);
+  assert.equal((await mandar({ logo: Buffer.alloc(2e6) })).s, 413);
+  const s = await site();
+  await mudarSite(dono, { marca: { ...s.marca, simbolo: l.j.foto }, sobre: { ...s.sobre, foto: { foto: f.j.foto, x: 10, y: 20, alt: 'Areia' } }, ordem: s.ordem.map(o => ({ ...o, ver: true })) });
+  const p = (await pedir('/')).texto;
+  assert.ok(p.includes(`fotos/${l.j.foto}"`) && p.includes(`fotos/${f.j.foto}-1600.webp`));
+  assert.match((await pedir('/tema.css')).texto, /\.sobre-foto img\{object-position:10% 20%\}/);
+});
+
+test('frete entra no total e a pausa recusa pedido', async () => {
+  const l = await publicar(dono, { tipo: 'loja', cidades: ['', 'Itupiranga', 'Marabá'], fretes: [5, 8.5, null], pagamentos: ['Pix'] });
+  assert.deepEqual([l.j.cidades, l.j.fretes], [['Itupiranga', 'Marabá'], [8.5, null]]);
+  const dado = c => ({ codigo: c, itens: [{ id: 'wilson-profile-3', q: 1 }], nome: 'Bia', cidade: 'Itupiranga' });
+  assert.equal((await pedir('/api/pedidos/', { dado: dado('FRE33') })).s, 201);
+  const p = (await pedir('/api/painel/pedidos', { cookie: dono })).j.find(x => x.codigo === 'FRE33');
+  assert.deepEqual([p.frete, p.total], [850, 5849]);
+  const s = (await site()).pedido;
+  await mudarSite(dono, { pedido: { ...s, pausado: true } });
+  assert.equal((await pedir('/api/pedidos/', { dado: dado('FRE34') })).s, 409);
+  await mudarSite(dono, { pedido: { ...s, pausado: false } });
+  assert.equal((await pedir('/api/painel/pedidos', { cookie: dono, dado: { codigo: 'FRE33', apagar: true } })).s, 200);
+  assert.ok(!(await pedir('/api/painel/pedidos', { cookie: dono })).j.some(x => x.codigo === 'FRE33'));
+});
+
+test('o histórico devolve também textos e cores', async () => {
+  const [h] = (await pedir('/api/painel/historico', { cookie: dono })).j, s = await site();
+  await mudarSite(dono, { rodape: { ...s.rodape, texto: 'Outro texto' } });
+  assert.equal((await site()).rodape.texto, 'Outro texto');
+  assert.equal((await publicar(dono, { tipo: 'restaurar', versao: h.versao })).j.site.rodape.texto, s.rodape.texto);
 });
 
 test('pedido usa o preço da loja, não o do navegador', async () => {

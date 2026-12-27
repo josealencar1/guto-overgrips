@@ -137,12 +137,27 @@ window.Foto = (() => {
     return { 960: grande, 480: await blob(p, tipo, .82), jpg: tipo === 'image/jpeg' };
   }
 
-  const base64 = b => new Promise((ok, erro) => {
-    const r = new FileReader();
-    r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1));
-    r.onerror = () => erro(new Error('Não deu para ler a foto.'));
-    r.readAsDataURL(b);
-  });
+  const menor = (fonte, L, A = Math.round(L * fonte.height / fonte.width)) => {
+    const c = tela(L, A), x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    // Preenche sem esticar, cortando o que sobra
+    const k = Math.max(L / fonte.width, A / fonte.height);
+    x.drawImage(fonte, (L - fonte.width * k) / 2, (A - fonte.height * k) / 2, fonte.width * k, fonte.height * k);
+    return c;
+  };
+  // Foto grande do site, nas duas larguras que a página usa
+  async function exportarSite(fonte) {
+    const L = Math.min(1600, fonte.width), g = menor(fonte, L), p = menor(fonte, Math.min(800, L));
+    let tipo = 'image/webp', grande = await blob(g, tipo, .82);
+    if (grande.type !== tipo) grande = await blob(g, tipo = 'image/jpeg', .82);
+    return { 1600: grande, 800: await blob(p, tipo, .8) };
+  }
+  // Logo mantém o fundo transparente. A imagem de compartilhar sai em JPG, que todo aplicativo entende.
+  async function exportarLogo(fonte, capa) {
+    if (capa) return blob(menor(fonte, 1200, 630), 'image/jpeg', .85);
+    const c = menor(fonte, Math.min(700, fonte.width)), w = await blob(c, 'image/webp', .92);
+    return w.type === 'image/webp' ? w : blob(c, 'image/png');
+  }
 
-  return { AJUSTES, PADRAO, LADO, abrir, desenhar, automatico, exportar, base64 };
+  return { AJUSTES, PADRAO, LADO, abrir, desenhar, automatico, exportar, exportarSite, exportarLogo };
 })();

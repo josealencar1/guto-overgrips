@@ -3,8 +3,9 @@ import { sql } from './banco.js';
 import { exigir, frear } from './contas.js';
 import { Erro, corpo, hex, json, lerAte } from './util.js';
 
-const { SECOES, cent, normalizar, texto } = Catalogo;
-const FOTO = /^p-[a-f0-9]{16}-(480|960)\.(webp|jpg)$/;
+const { cent, normalizar, texto } = Catalogo;
+const FOTO = /^(p-[a-f0-9]{16}-(480|960)\.(webp|jpg)|s-[a-f0-9]{16}-(800|1600)\.(webp|jpg)|l-[a-f0-9]{16}\.(webp|jpg|png))$/;
+const MIME = { webp: 'image/webp', jpg: 'image/jpeg', png: 'image/png' };
 const SITUACOES = ['novo', 'confirmado', 'entregue', 'cancelado'];
 
 /* ---------- Catálogo ---------- */
@@ -59,22 +60,47 @@ async function tipoDaImagem(b) {
   const t = String.fromCharCode(...b.slice(0, 12));
   if (t.startsWith('RIFF') && t.slice(8) === 'WEBP') return 'webp';
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
-  throw new Erro(415, 'A foto precisa ser WebP ou JPG.');
+  if (b[0] === 0x89 && t.slice(1, 4) === 'PNG') return 'png';
+  throw new Erro(415, 'A foto precisa ser WebP, JPG ou PNG.');
+}
+async function lerFoto(f, limite) {
+  if (!(f instanceof File) || f.size > limite) throw new Erro(413, 'Foto grande demais.');
+  const dado = new Uint8Array(await f.arrayBuffer());
+  return { dado, tipo: await tipoDaImagem(dado) };
+}
+const novoNome = letra => `${letra}-${hex(crypto.getRandomValues(new Uint8Array(8)))}`;
+const gravarFoto = (env, nome, { tipo, dado }) => sql(env, 'INSERT INTO fotos VALUES (?, ?, ?, ?)', `${nome}.${tipo}`, MIME[tipo], dado, Date.now());
+async function lerForm(req, limite) {
+  const tipo = req.headers.get('content-type') || '';
+  if (!tipo.startsWith('multipart/form-data')) throw new Erro(415, 'Formato inválido.');
+  try { return await new Response(await lerAte(req, limite), { headers: { 'Content-Type': tipo } }).formData(); } catch (e) { throw e instanceof Erro ? e : new Erro(400, 'Dados inválidos.'); }
+}
+
+// Fotos grandes e logos do site. Só entram na página quando a mudança é publicada.
+async function fotoDoSite(env, req) {
+  const form = await lerForm(req, 5e6);
+  if (form.has('logo')) {
+    const l = await lerFoto(form.get('logo'), 1.5e6), nome = novoNome('l');
+    await gravarFoto(env, nome, l).run();
+    return { foto: l.tipo === 'webp' ? nome : `${nome}.${l.tipo}` };
+  }
+  const [p, g] = await Promise.all([800, 1600].map(l => lerFoto(form.get(`foto-${l}`), 1.8e6)));
+  if (p.tipo !== g.tipo || p.tipo === 'png') throw new Erro(415, 'A foto precisa ser WebP ou JPG.');
+  const nome = novoNome('s');
+  await env.DB.batch([gravarFoto(env, `${nome}-800`, p), gravarFoto(env, `${nome}-1600`, g)]);
+  return { foto: p.tipo === 'jpg' ? `${nome}.jpg` : nome };
 }
 
 async function guardarFotos(env, form) {
   const nomes = [], comandos = [];
   for (let i = 0; i < 6 && form.has(`foto${i}-960`); i++) {
     const partes = await Promise.all([480, 960].map(async l => {
-      const f = form.get(`foto${i}-${l}`);
-      if (!(f instanceof File) || f.size > 1.5e6) throw new Erro(413, 'Foto grande demais.');
-      const dado = new Uint8Array(await f.arrayBuffer());
-      return { l, dado, tipo: await tipoDaImagem(dado) };
+      return { l, ...await lerFoto(form.get(`foto${i}-${l}`), 1.5e6) };
     }));
-    if (partes[0].tipo !== partes[1].tipo) throw new Erro(400, 'Fotos de tipos diferentes.');
-    const id = `p-${hex(crypto.getRandomValues(new Uint8Array(8)))}`, { tipo } = partes[0];
+    if (partes[0].tipo !== partes[1].tipo || partes[0].tipo === 'png') throw new Erro(415, 'A foto precisa ser WebP ou JPG.');
+    const id = novoNome('p'), { tipo } = partes[0];
     nomes.push(tipo === 'jpg' ? `${id}.jpg` : id);
-    for (const p of partes) comandos.push(sql(env, 'INSERT INTO fotos VALUES (?, ?, ?, ?)', `${id}-${p.l}.${tipo}`, tipo === 'jpg' ? 'image/jpeg' : 'image/webp', p.dado, Date.now()));
+    for (const p of partes) comandos.push(gravarFoto(env, `${id}-${p.l}`, p));
   }
   if (comandos.length) await env.DB.batch(comandos);
   return nomes;
@@ -98,9 +124,9 @@ async function publicar(env, req, eu) {
   const tipo = req.headers.get('content-type') || '';
   let d, form;
   if (tipo.startsWith('multipart/form-data')) {
-    form = await new Response(await lerAte(req, 10e6), { headers: { 'Content-Type': tipo } }).formData();
+    form = await lerForm(req, 10e6);
     try { d = JSON.parse(form.get('mudanca')); } catch { throw new Erro(400, 'Dados inválidos.'); }
-  } else d = await corpo(req, 60000);
+  } else d = await corpo(req, 250000);
   const quem = eu.nome || eu.email;
   const achar = (c, id) => {
     const p = c.produtos.find(x => x.id === id);
@@ -112,7 +138,7 @@ async function publicar(env, req, eu) {
     case 'produto': {
       const p = d.produto || {}, nome = texto(p.nome, 60);
       if (!nome) throw new Erro(400, 'Dê um nome ao produto.');
-      if (!Object.hasOwn(SECOES, p.secao)) throw new Erro(400, 'Escolha a seção.');
+      if (!(await catalogo(env)).site.categorias.some(s => s.id === p.secao)) throw new Erro(400, 'Escolha a categoria.');
       if (!Array.isArray(p.pacotes) || !p.pacotes.length || p.pacotes.length > 6) throw new Erro(400, 'Coloque de 1 a 6 opções de compra.');
       const novas = form ? await guardarFotos(env, form) : [];
       return mudar(env, quem, `${d.id ? 'Editou' : 'Adicionou'} ${nome}`, c => {
@@ -127,7 +153,7 @@ async function publicar(env, req, eu) {
           if (velho?.frase && antes.nome === nome && (velho.rotulo || '') === texto(k.rotulo, 30)) r.frase = velho.frase;
           return r;
         });
-        const produto = normalizar({ produtos: [{ ...p, id, nome, pacotes, ancora: antes?.ancora, padrao: pacotes[Number(d.padrao) || 0]?.id }] }).produtos[0];
+        const produto = normalizar({ site: c.site, produtos: [{ ...p, id, nome, pacotes, ancora: antes?.ancora, padrao: pacotes[Number(d.padrao) || 0]?.id }] }).produtos[0];
         if (!produto || produto.pacotes.length !== pacotes.length) throw new Erro(400, 'Confira o preço e a foto de cada opção.');
         const resto = c.produtos.filter(x => x.id !== id);
         const daqui = resto.filter(x => x.secao === produto.secao);
@@ -154,7 +180,29 @@ async function publicar(env, req, eu) {
     case 'loja': {
       const n = normalizar({ ...d, produtos: [] });
       if (!n.cidades.length || !n.pagamentos.length) throw new Erro(400, 'Deixe pelo menos uma cidade e uma forma de pagamento.');
-      return mudar(env, quem, 'Mudou entrega e pagamento', c => { c.cidades = n.cidades; c.pagamentos = n.pagamentos; });
+      return mudar(env, quem, 'Mudou entrega e pagamento', c => {
+        Object.assign(c, { cidades: n.cidades, fretes: n.fretes, pagamentos: n.pagamentos });
+        if ('sugestao' in d) c.sugestao = c.produtos.some(p => p.id === d.sugestao) ? d.sugestao : '';
+      });
+    }
+    case 'esgotar': {
+      const nome = achar(await catalogo(env), d.id).nome;
+      return mudar(env, quem, `${d.esgotado ? 'Marcou como esgotado' : 'Voltou a vender'}: ${nome}`, c => { achar(c, d.id).pacotes.forEach(k => { k.esgotado = d.esgotado === true; }); });
+    }
+    // Chega só o que mudou. O resto do site fica como estava, mesmo que outra pessoa tenha mexido.
+    case 'site': {
+      const partes = Object.keys(d.site && typeof d.site === 'object' ? d.site : {}).filter(k => Object.hasOwn(Site.porId, k) && d.site[k] && typeof d.site[k] === 'object');
+      if (!partes.length) throw new Erro(400, 'Nada para publicar.');
+      if (partes.includes('categorias') && (!Array.isArray(d.site.categorias) || !d.site.categorias.length)) throw new Erro(400, 'Deixe pelo menos uma categoria.');
+      // Número errado faria os pedidos irem para outra pessoa
+      if (partes.includes('contato') && !/^\d{10,15}$/.test(String(d.site.contato.whatsapp ?? '').replace(/\D/g, ''))) throw new Erro(400, 'Confira o número do WhatsApp.');
+      const nomes = partes.map(k => Site.porId[k].nome);
+      return mudar(env, quem, `Mudou ${nomes.slice(0, 3).join(', ')}${nomes.length > 3 ? ` e mais ${nomes.length - 3}` : ''}`, c => {
+        const site = Site.normalizar({ ...c.site, ...Object.fromEntries(partes.map(k => [k, d.site[k]])) });
+        const orfao = c.produtos.find(p => !site.categorias.some(s => s.id === p.secao));
+        if (orfao) throw new Erro(409, `A categoria de ${orfao.nome} foi excluída. Mude os produtos de categoria antes.`);
+        c.site = site;
+      });
     }
     case 'restaurar': {
       const h = await sql(env, 'SELECT quando, json FROM publicacoes WHERE versao = ?', Number(d.versao) || 0).first();
@@ -172,6 +220,7 @@ export async function novoPedido(env, req) {
   const ip = req.headers.get('cf-connecting-ip') || 'local';
   await frear(env, [[`pedido:${ip}`, 12, 60], ['pedidos', 300, 60]]);
   const c = await publico(env);
+  if (c.site.pedido.pausado) throw new Erro(409, 'Os pedidos estão em pausa.');
   const pacotes = new Map(c.produtos.flatMap(p => p.pacotes.filter(k => !k.esgotado).map(k => [k.id, { p, k }])));
   // Nome e preço vêm do catálogo, nunca do que o navegador mandou
   const itens = (Array.isArray(d.itens) ? d.itens : []).slice(0, 60).flatMap(i => {
@@ -180,10 +229,11 @@ export async function novoPedido(env, req) {
     return [{ nome: x.p.nome, rotulo: x.k.rotulo || '', cor: x.p.cores?.includes(i.cor) ? i.cor : '', q, valor: cent(x.k.preco) * q }];
   });
   if (!itens.length) throw new Erro(400, 'Pedido vazio.');
-  const total = itens.reduce((s, i) => s + i.valor, 0);
+  const frete = c.fretes[c.cidades.indexOf(texto(d.cidade, 60))] ?? null;
+  const total = itens.reduce((s, i) => s + i.valor, 0) + (frete ? cent(frete) : 0);
   const cliente = { nome: texto(d.nome, 80), cidade: texto(d.cidade, 60), endereco: texto(d.endereco, 160), pagamento: texto(d.pagamento, 40), obs: texto(d.obs, 300) };
   await env.DB.batch([
-    sql(env, 'INSERT OR IGNORE INTO pedidos (codigo, quando, total, json) VALUES (?, ?, ?, ?)', d.codigo, Date.now(), total, JSON.stringify({ itens, ...cliente })),
+    sql(env, 'INSERT OR IGNORE INTO pedidos (codigo, quando, total, json) VALUES (?, ?, ?, ?)', d.codigo, Date.now(), total, JSON.stringify({ itens, ...(frete === null ? {} : { frete: cent(frete) }), ...cliente })),
     sql(env, 'DELETE FROM pedidos WHERE quando < ?', Date.now() - 365 * 86400e3)
   ]);
   return json({ ok: true }, 201);
@@ -195,16 +245,21 @@ export async function painel(env, req, rota) {
   switch (rota) {
     case 'GET catalogo': return json(await catalogo(env));
     case 'POST publicar': return json(await publicar(env, req, eu));
+    case 'POST foto': return json(await fotoDoSite(env, req), 201);
     case 'GET historico': {
       const { results } = await env.DB.prepare('SELECT versao, quando, quem, resumo FROM publicacoes ORDER BY versao DESC LIMIT 50').all();
       return json(results);
     }
     case 'GET pedidos': {
-      const { results } = await env.DB.prepare('SELECT * FROM pedidos ORDER BY quando DESC LIMIT 200').all();
+      const { results } = await env.DB.prepare('SELECT * FROM pedidos ORDER BY quando DESC LIMIT 1000').all();
       return json(results.map(({ json: j, ...p }) => ({ ...p, ...JSON.parse(j) })));
     }
     case 'POST pedidos': {
       const d = await corpo(req);
+      if (d.apagar === true) {
+        await sql(env, 'DELETE FROM pedidos WHERE codigo = ?', String(d.codigo)).run();
+        return json({ ok: true });
+      }
       if (!SITUACOES.includes(d.situacao)) throw new Erro(400, 'Situação inválida.');
       await sql(env, 'UPDATE pedidos SET situacao = ? WHERE codigo = ?', d.situacao, String(d.codigo)).run();
       return json({ ok: true });
